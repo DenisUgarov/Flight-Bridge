@@ -44,13 +44,13 @@ try {
  function Test([string]$Exe) { & $Exe; if ($LASTEXITCODE -ne 0) { throw "Tests failed: $Exe" } }
  $catalog = '/resource:src\Catalog2024.xml,Catalog2024.xml'
  $refs = @('/r:System.dll','/r:System.Core.dll','/r:System.Xml.dll','/r:System.Xml.Linq.dll','/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll',"/r:$framework\WPF\WindowsBase.dll","/r:$framework\WPF\PresentationCore.dll","/r:$framework\WPF\PresentationFramework.dll",'/r:System.Xaml.dll')
- & $compiler /nologo /target:winexe /win32manifest:obj\app.manifest /win32icon:src\FlightBridge.ico /optimize+ /out:dist\FlightBridge.exe @refs /resource:src\FlightBridge.png,FlightBridge.png $catalog obj\VersionInfo.cs src\AssemblyInfo.cs src\Core.cs src\Library.cs src\ActionCatalog.cs src\AutoMigration.cs src\MigrationTransaction.cs src\Updater.cs src\AppLocalization.cs src\AutomaticApp.cs src\App.cs
+ & $compiler /nologo /target:winexe /win32manifest:obj\app.manifest /win32icon:src\FlightBridge.ico /optimize+ /out:dist\FlightBridge.exe @refs /resource:src\FlightBridge.png,FlightBridge.png $catalog obj\VersionInfo.cs src\AssemblyInfo.cs src\Core.cs src\Library.cs src\ActionCatalog.cs src\AutoMigration.cs src\MigrationTransaction.cs src\PlanApproval.cs src\Updater.cs src\AppLocalization.cs src\AutomaticApp.cs src\App.cs
  Compile 'App build'
  & $compiler /nologo /target:exe /out:dist\CoreTests.exe /r:System.Core.dll /r:System.Xml.Linq.dll $catalog src\Core.cs src\ActionCatalog.cs src\Library.cs tests\CoreTests.cs
  Compile 'Core test build'; Test '.\dist\CoreTests.exe'
  & $compiler /nologo /target:exe /out:dist\AutoMigrationTests.exe /r:System.Core.dll /r:System.Xml.Linq.dll $catalog obj\VersionInfo.cs src\Core.cs src\ActionCatalog.cs src\AutoMigration.cs src\MigrationTransaction.cs tests\AutoMigrationTests.cs
  Compile 'Automatic migration test build'; Test '.\dist\AutoMigrationTests.exe'
- & $compiler /nologo /target:exe /out:dist\FixesTests.exe /r:System.Core.dll /r:System.Xml.Linq.dll /r:System.Web.Extensions.dll $catalog obj\VersionInfo.cs src\Core.cs src\ActionCatalog.cs src\AutoMigration.cs src\MigrationTransaction.cs src\Updater.cs tests\FixesTests.cs
+ & $compiler /nologo /target:exe /out:dist\FixesTests.exe /r:System.Core.dll /r:System.Xml.Linq.dll /r:System.Web.Extensions.dll $catalog obj\VersionInfo.cs src\Core.cs src\ActionCatalog.cs src\AutoMigration.cs src\MigrationTransaction.cs src\Updater.cs src\PlanApproval.cs tests\FixesTests.cs
  Compile '0.5.2 fixes test build'; Test '.\dist\FixesTests.exe'
  & $compiler /nologo /target:exe /out:dist\AppLocalizationTests.exe /r:System.Core.dll src\AppLocalization.cs tests\AppLocalizationTests.cs
  Compile 'App localization test build'; Test '.\dist\AppLocalizationTests.exe'

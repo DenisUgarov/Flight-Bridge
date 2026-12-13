@@ -9,7 +9,7 @@ using FSMigrator;
 class FixesTests {
  static int count;
  static void Check(bool value,string message){if(!value)throw new Exception(message);count++;Console.WriteLine("PASS "+message);}
- static int Main(){try{Run();Console.WriteLine(count+" fix checks passed");return 0;}catch(Exception ex){Console.Error.WriteLine(ex);return 1;}}
+ static int Main(){try{Run();Run053();Console.WriteLine(count+" fix checks passed");return 0;}catch(Exception ex){Console.Error.WriteLine(ex);return 1;}}
 
  const string Source2020="<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Version Num=\"1238\"/>\n<FriendlyName PlatformAvailability=\"1\">T-Rudder Vision Jet</FriendlyName>\n<Device DeviceName=\"T-Rudder\" GUID=\"{1}\" ProductID=\"46713\">\n\t<Axes>\n\t\t<Axis AxisName=\"Z\" AxisSensitivy=\"-50\" AxisDeadZone=\"9\"/>\n\t</Axes>\n\t<Context ContextName=\"PLANE\">\n\t\t<Action ActionName=\"KEY_AXIS_RUDDER_SET\" Flag=\"4\">\n\t\t\t<Primary>\n\t\t\t\t<KEY Information=\"Joystick L-Axis Z \">1058</KEY>\n\t\t\t</Primary>\n\t\t</Action>\n\t\t<Action ActionName=\"KEY_PARKING_BRAKES\" Flag=\"2\">\n\t\t\t<Primary>\n\t\t\t\t<KEY Information=\"Joystick Button 1\">0</KEY>\n\t\t\t</Primary>\n\t\t</Action>\n\t</Context>\n</Device>\n";
  // A real MSFS 2024 rudder profile saved without any actions.
@@ -30,6 +30,64 @@ class FixesTests {
  }
  static string Migrate(string steam,string backups){var plan=AutoMigration.Build(AutoMigration.Discover(steam,null));if(!plan.Ready)throw new Exception("not ready: "+string.Join("; ",plan.Issues));return MigrationTransaction.Execute(plan,backups,()=>{},null);}
 
+
+ // ---- 0.5.3 audit fixtures: several profiles per game ----
+ const string AH="<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Version Num=\"1\"/>\n";
+ static string A2020(string name,string actions){return AH+"<FriendlyName PlatformAvailability=\"1\">"+name+"</FriendlyName>\n<Device DeviceName=\"T-Rudder\" GUID=\"{1}\" ProductID=\"46713\">\n<Context ContextName=\"PLANE\">\n"+actions+"</Context>\n</Device>\n";}
+ static string A2024(string name,string actions){return AH+"<FriendlyName PlatformAvailability=\"1\" Locked=\"false\">"+name+"</FriendlyName>\n<Device DeviceName=\"T-Rudder\" GUID=\"{2}\" ProductID=\"46713\">\n<Context ContextName=\"BASIC_CONTROL\">\n"+actions+"</Context>\n</Device>\n";}
+ static string ABound(string action,string flag,string key){return "<Action ActionName=\""+action+"\" Flag=\""+flag+"\"><Primary><KEY Information=\"x\">"+key+"</KEY></Primary></Action>\n";}
+ static string AUnbound(string action,string flag){return "<Action ActionName=\""+action+"\" ValueEvent=\"0.000000\" Delay=\"0.000000\" Flag=\""+flag+"\"/>\n";}
+ static string ASteam(Dictionary<string,string> f2020,Dictionary<string,string> f2024){
+  string steam=Path.Combine(Dir(),"steam");Directory.CreateDirectory(Path.Combine(steam,"steamapps","common","g"));
+  foreach(var pair in new[]{new{Id="1250410",F=f2020},new{Id="2537590",F=f2024}}){
+   File.WriteAllText(Path.Combine(steam,"steamapps","appmanifest_"+pair.Id+".acf"),"\"installdir\" \"g\"");
+   string remote=Path.Combine(steam,"userdata","1",pair.Id,"remote");Directory.CreateDirectory(remote);
+   foreach(var f in pair.F)File.WriteAllText(Path.Combine(remote,f.Key),f.Value);
+   File.WriteAllText(Path.Combine(steam,"userdata","1",pair.Id,"remotecache.vdf"),string.Join("\n",pair.F.Keys.Select(k=>"\""+k+"\" { }")));
+  }
+  return steam;
+ }
+ static Dictionary<string,string> Files(params string[] contents){var d=new Dictionary<string,string>();for(int i=0;i<contents.Length;i++)d["inputprofile_"+(i+1)]=contents[i];return d;}
+
+ static void Run053(){
+  // FB-001: one 2020 source, two 2024 targets; the one with its own binding is not overwritten without a choice.
+  {string steam=ASteam(Files(A2020("T-Rudder Vision Jet",ABound("KEY_AXIS_RUDDER_SET","4","1058"))),Files(A2024("Vision Jet",AUnbound("KEY_AXIS_RUDDER_SET","2")),A2024("A320",ABound("KEY_AXIS_RUDDER_SET","4","999"))));
+   var plan=AutoMigration.Build(AutoMigration.Discover(steam,null));
+   Check(plan.Choices.Count==2,"FB-001: every 2024 profile gets its own choice row");
+   Check(plan.Changes.Count==1&&plan.Changes[0].Target.Name=="Vision Jet","FB-001: profile with own bindings is not overwritten automatically");
+   var a320=plan.Choices.Single(c=>c.Target.Name=="A320");
+   Check(a320.ChosenPath==null&&a320.Replaced==1,"FB-001: own bindings reported, explicit choice required");
+   var chosen=AutoMigration.Build(AutoMigration.Discover(steam,null),new Dictionary<string,string>{{a320.Target.Path,a320.Candidates[0].Path}});
+   Check(chosen.Changes.Count==2&&chosen.Changes.Single(c=>c.Target.Name=="A320").Replaced==1,"FB-001: explicit choice transfers and counts replaced bindings");
+   var vj=plan.Choices.Single(c=>c.Target.Name=="Vision Jet");
+   var none=AutoMigration.Build(AutoMigration.Discover(steam,null),new Dictionary<string,string>{{vj.Target.Path,""}});
+   Check(none.Changes.Count==0,"FB-001: any target can be left unchanged");}
+  // FB-002: conflicts are structured and a command can be skipped.
+  {string steam=ASteam(Files(A2020("T-Rudder X",ABound("KEY_AXIS_RUDDER_SET","4","1058"))),Files(A2024("X",AUnbound("KEY_AXIS_RUDDER_SET","2")+ABound("KEY_ALT_ACTION","4","1058"))));
+   var plan=AutoMigration.Build(AutoMigration.Discover(steam,null));var c=plan.Changes.Single();
+   Check(c.Conflicts.Count==1&&c.Conflicts[0].Transferred.SequenceEqual(new[]{"KEY_AXIS_RUDDER_SET"})&&c.Conflicts[0].Actions.Count==2,"FB-002: conflict reported with the transferred command");
+   var skip=AutoMigration.Build(AutoMigration.Discover(steam,null),null,new Dictionary<string,HashSet<string>>{{c.Target.Path,new HashSet<string>{"KEY_AXIS_RUDDER_SET"}}});
+   Check(skip.Changes.Count==0&&skip.Notices.Any(),"FB-002: skipped command is not transferred");}
+  // FB-003: what is written must equal what was confirmed.
+  {string steam=ASteam(Files(A2020("T-Rudder X",ABound("KEY_AXIS_RUDDER_SET","4","1058"))),Files(A2024("X",AUnbound("KEY_AXIS_RUDDER_SET","2"))));
+   var shown=AutoMigration.Build(AutoMigration.Discover(steam,null));var approval=PlanApproval.Of(shown);
+   Check(approval.Difference(AutoMigration.Build(AutoMigration.Discover(steam,null)))==null,"FB-003: unchanged files pass the approval check");
+   File.WriteAllText(shown.Changes[0].Source.Path,A2020("T-Rudder X",ABound("KEY_AXIS_RUDDER_SET","4","1042")));
+   Check(approval.Difference(AutoMigration.Build(AutoMigration.Discover(steam,null)))!=null,"FB-003: edited 2020 source after confirmation is refused");
+   var shown2=AutoMigration.Build(AutoMigration.Discover(steam,null));var approval2=PlanApproval.Of(shown2);
+   File.WriteAllText(shown2.Changes[0].Target.Path,A2024("X",AUnbound("KEY_AXIS_RUDDER_SET","2")+"<!-- synced -->"));
+   Check(approval2.Difference(AutoMigration.Build(AutoMigration.Discover(steam,null)))!=null,"FB-003: edited 2024 target after confirmation is refused");}
+  // FB-004 / FB-006: legacy journal detection and undetected stores.
+  {string steam=ASteam(Files(A2020("T-Rudder X",ABound("KEY_AXIS_RUDDER_SET","4","1058"))),Files(A2024("X",AUnbound("KEY_AXIS_RUDDER_SET","2"))));
+   var stores=AutoMigration.Discover(steam,null);string m=MigrationTransaction.Execute(AutoMigration.Build(stores),Path.Combine(Dir(),"b"),()=>{},null);
+   Check(!MigrationTransaction.NeedsLegacyRepair(m),"FB-004: 0.5.2+ journal is not treated as legacy");
+   Check(MigrationTransaction.UndetectedRoots(m,stores).Count==0&&MigrationTransaction.UndetectedRoots(m,new Installation[0]).Count==1,"FB-006: undetected 2024 store is reported for confirmation");
+   var j=XDocument.Load(m);j.Root.Attribute("AppVersion").Remove();j.Save(m);
+   Check(MigrationTransaction.NeedsLegacyRepair(m),"FB-004: 0.5.0 journal still detected");}
+  // Update channel: a stable user is not offered a pre-release.
+  {string json="[{\"tag_name\":\"v9.0.0\",\"draft\":false,\"prerelease\":true,\"assets\":[{\"name\":\"FlightBridge-Setup.exe\",\"browser_download_url\":\"https://github.com/DenisUgarov/Flight-Bridge/releases/download/v9.0.0/FlightBridge-Setup.exe\"},{\"name\":\"SHA256.txt\",\"browser_download_url\":\"https://github.com/DenisUgarov/Flight-Bridge/releases/download/v9.0.0/SHA256.txt\"}]}]";
+   Check(Updater.Newest(json,false)==null&&Updater.Newest(json,true)!=null,"stable channel ignores pre-releases, beta channel offers them");}
+ }
  static void Run(){
   // 1. An empty 2024 profile gets the missing actions in their MSFS 2024 contexts.
   {string d=Dir();File.WriteAllText(Path.Combine(d,"s"),Source2020);File.WriteAllText(Path.Combine(d,"t"),Empty2024);
