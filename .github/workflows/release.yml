@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag must match VERSION
+        id: ver
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $version = (Get-Content VERSION -Raw).Trim()
+          if ($tag -ne "v$version") { throw "Tag $tag does not match VERSION $version" }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
+
+      - name: Build and run all tests
+        run: ./build.ps1
+
+      - name: Check file version
+        run: |
+          $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path dist/release/FlightBridge.exe))
+          if ($info.FileVersion -ne '${{ steps.ver.outputs.version }}.0') { throw "FileVersion is $($info.FileVersion)" }
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Flight Bridge ${{ steps.ver.outputs.version }}
+          body_path: docs/releases/v${{ steps.ver.outputs.version }}.md
+          prerelease: true
+          files: |
+            dist/release/FlightBridge-Setup.exe
+            dist/release/FlightBridge.exe
+            dist/release/FlightBridge-portable.zip
+            dist/release/SHA256.txt

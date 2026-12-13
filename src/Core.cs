@@ -32,20 +32,39 @@ public sealed class Profile {
  }
  public void Save(XDocument document,string path) {
   if(!IsFragment){document.Save(path);return;}
-  using(var writer=new StreamWriter(path,false,new UTF8Encoding(false))) {
-   writer.WriteLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-   foreach(var node in document.Root.Nodes())writer.WriteLine(node.ToString());
+  File.WriteAllText(path,FormatFragment(document),new UTF8Encoding(false));
+ }
+ /// <summary>
+ /// Writes a profile the way MSFS 2024 itself does: XML declaration, LF line ends, tab indents,
+ /// no space before "/>", and a blank line at the end. Added actions are indented like the rest.
+ /// </summary>
+ public static string FormatFragment(XDocument document) {
+  var settings=new XmlWriterSettings{OmitXmlDeclaration=true,Indent=true,IndentChars="\t",NewLineChars="\n",NewLineHandling=NewLineHandling.Replace,ConformanceLevel=ConformanceLevel.Fragment};
+  var text=new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+  foreach(var node in document.Root.Nodes()) {
+   var copy=node is XElement?new XElement((XElement)node):null;
+   if(copy==null) continue;
+   foreach(var blank in copy.DescendantNodes().OfType<XText>().Where(t=>string.IsNullOrWhiteSpace(t.Value)).ToList()) blank.Remove();
+   var part=new StringBuilder();
+   using(var writer=XmlWriter.Create(part,settings)) copy.WriteTo(writer);
+   text.Append(Regex.Replace(part.ToString()," />","/>")).Append("\n");
   }
+  return text.Append("\n").ToString();
  }
 }
 public sealed class Plan {
- public Profile Source,Target; public XDocument Output; public int Copied, Axes, Relocated; public List<string> Skipped=new List<string>(); public List<string> Warnings=new List<string>(); public string OutputName;
+ public Profile Source,Target; public XDocument Output; public int Copied, Axes, Relocated, Added; public List<string> Skipped=new List<string>(); public List<string> Warnings=new List<string>(); public string OutputName;
  public string Report { get { return Source.Name+" → "+Target.Category+"\r\nНовое имя: "+OutputName+"\r\nБудет перенесено: " + Copied + " назначений. Настройки осей: " + Axes + ".\r\nВ другом контексте: "+Relocated+". Требуют ручной настройки: " + Skipped.Count + ".\r\n\r\n" + string.Join("\r\n",Warnings.Concat(Skipped)); } }
 }
 public static class Engine {
  static string Attr(XElement e,string key) {return (string)e.Attribute(key) ?? "";}
+ /// <summary>Same profile content, ignoring indentation and line breaks.</summary>
+ public static bool SameContent(XDocument a,XDocument b) {return Profile.FormatFragment(a)==Profile.FormatFragment(b);}
+ public static int FlagFor(int sourceFlag,int targetFlag) {bool sourceAxis=(sourceFlag&4)!=0,targetAxis=(targetFlag&4)!=0;if(sourceAxis==targetAxis)return targetFlag;return sourceAxis?4:2;}
+ static bool ValidBinding(XElement a) {int flag;return int.TryParse(Attr(a,"Flag"),out flag) && flag>=0 && flag<=65535 && a.Descendants("KEY").Any();}
  static long Id(string s) { long n; if(s.StartsWith("0x",StringComparison.OrdinalIgnoreCase)) return long.TryParse(s.Substring(2),System.Globalization.NumberStyles.HexNumber,null,out n)?n:-1; return long.TryParse(s,out n)?n:-1; }
- public static Plan Analyze(Profile source,Profile target,bool allowRelocated=false) {
+ public static Plan Analyze(Profile source,Profile target,bool allowRelocated=false) {return Analyze(source,target,allowRelocated,null);}
+ public static Plan Analyze(Profile source,Profile target,bool allowRelocated,ActionCatalog catalog) {
   if(source.Path.Equals(target.Path,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Выберите два разных профиля: из 2020 и из 2024.");
   string sp=Attr(source.Device,"ProductID"),tp=Attr(target.Device,"ProductID");
   if(Id(sp)<0 || Id(sp)!=Id(tp)) throw new InvalidDataException("Профили принадлежат разным устройствам или не содержат ProductID. Выберите профиль того же джойстика.");
@@ -60,9 +79,24 @@ public static class Engine {
    var matches=dest.Descendants("Action").Where(x=>Attr(x,"ActionName")==name && Attr(x.Parent,"ContextName")==ctx).ToList();
    bool relocated=false;
    if(matches.Count==0 && allowRelocated && name.StartsWith("KEY_",StringComparison.Ordinal)) {matches=dest.Descendants("Action").Where(x=>Attr(x,"ActionName")==name).ToList();relocated=matches.Count==1;}
+   bool added=false;
+   // MSFS 2024 often saves a profile that lists only the actions it knows about, or none at all
+   // (for example a rudder profile with only <Axes>). When the action is absent everywhere in the
+   // target, create it in the MSFS 2024 context that the catalog of real 2024 profiles names.
+   CatalogEntry entry;
+   if(matches.Count==0 && catalog!=null && !string.IsNullOrEmpty(name) && !dest.Descendants("Action").Any(x=>Attr(x,"ActionName")==name) && ValidBinding(a) && catalog.TryGet(name,out entry)) {
+    var context=dest.Elements("Context").FirstOrDefault(c=>Attr(c,"ContextName")==entry.Context);
+    if(context==null){context=new XElement("Context",new XAttribute("ContextName",entry.Context));dest.Add(context);}
+    var created=new XElement("Action",new XAttribute("ActionName",name),new XAttribute("ValueEvent",entry.ValueEvent),new XAttribute("Delay",entry.Delay),new XAttribute("Flag",entry.Flag));
+    context.Add(created);matches=new List<XElement>{created};added=true;
+   }
    if(matches.Count!=1 || used.Contains(matches[0]) || string.IsNullOrEmpty(name)) {p.Skipped.Add(ctx+" / "+name+" — нет однозначного совпадения команды");continue;}
    int flag; if(!int.TryParse(Attr(a,"Flag"),out flag) || flag<0 || flag>65535 || !a.Descendants("KEY").Any()) {p.Skipped.Add(ctx+" / "+name+" — неизвестный формат привязки");continue;}
    var t=matches[0]; used.Add(t);
+   // Bit 4 marks an axis binding in both simulators. A 2024 action that is not bound yet carries a
+   // button flag (2); keeping it for an axis makes the axis dead in MSFS 2024. Switch only that bit
+   // family and keep every other native 2024 flag as it is.
+   int targetFlag; if(int.TryParse(Attr(t,"Flag"),out targetFlag)) {int fixedFlag=FlagFor(flag,targetFlag);if(fixedFlag!=targetFlag)t.SetAttributeValue("Flag",fixedFlag.ToString());}
    t.Elements("Primary").Remove();t.Elements("Secondary").Remove();t.Elements("Axis").Remove();
    foreach(var b in a.Elements().Where(x=>x.Name=="Primary" || x.Name=="Secondary" || x.Name=="Axis")) t.Add(new XElement(b));
    // Flag, ValueEvent and Delay describe the MSFS 2024 action format.  They are
@@ -71,6 +105,7 @@ public static class Engine {
    // example, a 2020 axis flag of 4 can be 132 or 4100 in MSFS 2024).
    // Only the user's physical bindings are transferred from the 2020 profile.
    p.Copied++;
+   if(added)p.Added++;
    if(relocated){p.Relocated++;p.Warnings.Add(name+" — контекст "+ctx+" → "+Attr(t.Parent,"ContextName")+"; проверьте действие в игре");}
   }
   var sa=source.Device.Element("Axes");var da=dest.Element("Axes");

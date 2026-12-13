@@ -27,15 +27,15 @@ public static class MigrationTransaction {
   throw new IOException("Неизвестный тип хранилища MSFS 2024.");
  }
  public static string Execute(AutomaticPlan plan,string backupRoot,Action guard,Action<int> afterWrite){
-  using(var gate=new System.Threading.Mutex(false,@"Local\FlightBridgeMigration")){bool held=false;try{try{held=gate.WaitOne(0);}catch(System.Threading.AbandonedMutexException){held=true;}if(!held)throw new IOException("Другой перенос уже выполняется.");if(Sessions(backupRoot).Any(m=>State(m)=="Pending"||State(m)=="Restoring"))throw new IOException("Сначала восстановите незавершённый перенос.");return ExecuteCore(plan,backupRoot,guard,afterWrite);}finally{if(held)gate.ReleaseMutex();}}
+  using(var gate=new System.Threading.Mutex(false,@"Local\FlightBridgeMigration")){bool held=false;try{try{held=gate.WaitOne(0);}catch(System.Threading.AbandonedMutexException){held=true;}if(!held)throw new IOException("Другой перенос уже выполняется.");if(Sessions(backupRoot).Any(m=>SafeState(m)=="Pending"||SafeState(m)=="Restoring"))throw new IOException("Сначала восстановите незавершённый перенос.");return ExecuteCore(plan,backupRoot,guard,afterWrite);}finally{if(held)gate.ReleaseMutex();}}
  }
  static string ExecuteCore(AutomaticPlan plan,string backupRoot,Action guard,Action<int> afterWrite){
   if(!plan.Ready)throw new InvalidOperationException("План содержит нерешённые вопросы.");
   guard();if(plan.Changes.Select(p=>p.Target.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=plan.Changes.Count)throw new IOException("Повторная цель переноса.");
-  foreach(var p in plan.Changes){if(XNode.DeepEquals(p.Output,p.Target.Xml))throw new InvalidOperationException("Настройки уже совпадают; запись не требуется.");if(!Engine.Unchanged(p.Source)||!Engine.Unchanged(p.Target))throw new IOException("Профили изменились после проверки.");var store=plan.Stores.SingleOrDefault(s=>s.Year=="2024"&&s.Profiles.Any(t=>t.Path==p.Target.Path));if(store==null)throw new IOException("Не подтверждено целевое хранилище MSFS 2024.");Registered(store,p.Target);if(string.Equals((string)p.Target.Xml.Root.Element("FriendlyName").Attribute("Locked"),"true",StringComparison.OrdinalIgnoreCase))throw new IOException("Целевой профиль заблокирован.");}
+  foreach(var p in plan.Changes){if(Engine.SameContent(p.Output,p.Target.Xml))throw new InvalidOperationException("Настройки уже совпадают; запись не требуется.");if(!Engine.Unchanged(p.Source)||!Engine.Unchanged(p.Target))throw new IOException("Профили изменились после проверки.");var store=plan.Stores.SingleOrDefault(s=>s.Year=="2024"&&s.Profiles.Any(t=>t.Path==p.Target.Path));if(store==null)throw new IOException("Не подтверждено целевое хранилище MSFS 2024.");Registered(store,p.Target);if(string.Equals((string)p.Target.Xml.Root.Element("FriendlyName").Attribute("Locked"),"true",StringComparison.OrdinalIgnoreCase))throw new IOException("Целевой профиль заблокирован.");}
   backupRoot=Path.GetFullPath(backupRoot);foreach(var s in plan.Stores){if(backupRoot.StartsWith(Path.GetFullPath(s.Root).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase)||backupRoot.Equals(s.Root,StringComparison.OrdinalIgnoreCase))throw new IOException("Копии должны находиться вне хранилищ игры.");}
   Directory.CreateDirectory(backupRoot);AutoMigration.CheckPath(backupRoot);string session=Path.Combine(backupRoot,DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(session);
-  var journal=new XDocument(new XElement("Transaction",new XAttribute("Version","1"),new XAttribute("AppVersion","0.5.1"),new XAttribute("State","Preparing")));string manifest=Path.Combine(session,"transaction.xml");
+  var journal=new XDocument(new XElement("Transaction",new XAttribute("Version","1"),new XAttribute("AppVersion",BuildInfo.Version),new XAttribute("State","Preparing")));string manifest=Path.Combine(session,"transaction.xml");
   var snapshots=new List<Dictionary<string,string>>();
   for(int i=0;i<plan.Stores.Count;i++){
    var store=plan.Stores[i];string root=Path.GetFullPath(store.Root).TrimEnd('\\');var snapshot=Snapshot(root);snapshots.Add(snapshot);string copy=Path.Combine(session,"store-"+i);Directory.CreateDirectory(copy);
@@ -75,6 +75,16 @@ public static class MigrationTransaction {
  }
  public static string[] Sessions(string root){if(!Directory.Exists(root))return new string[0];return Directory.GetDirectories(root).Select(d=>Path.Combine(d,"transaction.xml")).Where(File.Exists).OrderByDescending(File.GetLastWriteTimeUtc).ToArray();}
  public static string State(string manifest){return (string)Load(manifest).Root.Attribute("State");}
+ /// <summary>State, or "Invalid" for a damaged or foreign transaction.xml (never blocks new transfers).</summary>
+ public static string SafeState(string manifest){try{return State(manifest);}catch{return "Invalid";}}
+ /// <summary>Only the MSFS 2024 stores that this transfer changed must still exist to restore it; MSFS 2020 may be uninstalled.</summary>
+ public static void CheckInstallation(string manifest,IEnumerable<Installation> current){
+  var doc=Verify(manifest);var stores=doc.Root.Elements("Store").ToList();
+  var roots=new HashSet<string>(current.Select(s=>Path.GetFullPath(s.Root).TrimEnd('\\')),StringComparer.OrdinalIgnoreCase);
+  foreach(var c in doc.Root.Elements("Change")){string root=((string)stores[(int)c.Attribute("Store")].Attribute("Root")).TrimEnd('\\');if(!roots.Contains(root)&&!Directory.Exists(root))throw new IOException("WrongInstall");}
+ }
+ public static int ChangeCount(string manifest){try{return Load(manifest).Root.Elements("Change").Count();}catch{return 0;}}
+
  public static bool HasEffectiveChanges(string manifest){
   var doc=Verify(manifest);var stores=doc.Root.Elements("Store").ToList();
   return doc.Root.Elements("Change").Any(c=>{var store=stores[(int)c.Attribute("Store")];string relative=(string)c.Attribute("Path");string before=(string)store.Elements("File").Single(f=>(string)f.Attribute("Path")==relative).Attribute("SHA256");return before!=(string)c.Attribute("After");});

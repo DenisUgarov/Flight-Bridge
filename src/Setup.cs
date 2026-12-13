@@ -32,7 +32,7 @@ public static class Setup {
   string uninstaller=Path.Combine(Folder,"Uninstall.exe");if(!string.Equals(Assembly.GetExecutingAssembly().Location,uninstaller,StringComparison.OrdinalIgnoreCase))File.Copy(Assembly.GetExecutingAssembly().Location,uninstaller,true);
   Type shellType=Type.GetTypeFromProgID("WScript.Shell");object shell=Activator.CreateInstance(shellType);object link=null;
   try{link=shellType.InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[]{Shortcut});Type lt=link.GetType();lt.InvokeMember("TargetPath",BindingFlags.SetProperty,null,link,new object[]{Path.Combine(Folder,"FlightBridge.exe")});lt.InvokeMember("WorkingDirectory",BindingFlags.SetProperty,null,link,new object[]{Folder});lt.InvokeMember("Save",BindingFlags.InvokeMethod,null,link,null);}finally{if(link!=null)Marshal.FinalReleaseComObject(link);Marshal.FinalReleaseComObject(shell);}
-  using(var key=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\FlightBridge")){key.SetValue("DisplayName","Flight Bridge");key.SetValue("DisplayVersion","0.5.1");key.SetValue("Publisher","Denis Ugarov");key.SetValue("InstallLocation",Folder);key.SetValue("DisplayIcon",Path.Combine(Folder,"FlightBridge.exe"));key.SetValue("UninstallString","\""+uninstaller+"\" /uninstall");key.SetValue("NoModify",1);key.SetValue("NoRepair",1);}
+  using(var key=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\FlightBridge")){key.SetValue("DisplayName","Flight Bridge");key.SetValue("DisplayVersion",FSMigrator.BuildInfo.Version);key.SetValue("Publisher","Denis Ugarov");key.SetValue("InstallLocation",Folder);key.SetValue("DisplayIcon",Path.Combine(Folder,"FlightBridge.exe"));key.SetValue("UninstallString","\""+uninstaller+"\" /uninstall");key.SetValue("NoModify",1);key.SetValue("NoRepair",1);}
  }
  static void StartRemove(){CheckClosed();string helper=Path.Combine(Path.GetTempPath(),"FlightBridge-remove-"+Guid.NewGuid().ToString("N")+".exe");File.Copy(Assembly.GetExecutingAssembly().Location,helper);Process.Start(new ProcessStartInfo(helper,"/finish-uninstall "+Process.GetCurrentProcess().Id+" "+language.Code){UseShellExecute=true,WindowStyle=ProcessWindowStyle.Hidden});}
  static void FinishRemove(string parentId){
@@ -71,11 +71,22 @@ public static class Setup {
   action.Click+=(s,e)=>{try{action.Enabled=false;if(remove)StartRemove();else{Install();MessageBox.Show(form,T("Installed"),T("InstalledTitle"));Process.Start(new ProcessStartInfo(Path.Combine(Folder,"FlightBridge.exe")){UseShellExecute=true});}form.Close();}catch(Exception ex){MessageBox.Show(form,ex.Message,T(remove?"RemoveFailed":"InstallFailed"));action.Enabled=true;}};
   return form;
  }
+ // Silent update started by the running app (Updater.StartInstaller): wait for it to exit, replace files, start the new version.
+ static void Update(string parentId){
+  int parent;
+  try{
+   if(int.TryParse(parentId,out parent)){try{using(var process=Process.GetProcessById(parent)){if(!process.WaitForExit(30000))throw new IOException(T("WaitFailed"));}}catch(ArgumentException){}}
+   for(int i=0;i<20&&Process.GetProcessesByName("FlightBridge").Length>0;i++)System.Threading.Thread.Sleep(500);
+   Install();
+   Process.Start(new ProcessStartInfo(Path.Combine(Folder,"FlightBridge.exe")){UseShellExecute=true,WorkingDirectory=Folder});
+  }catch(Exception e){MessageBox.Show(e.Message,T("InstallFailed"));}
+ }
  [STAThread] public static void Main(string[] args){
   Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
   if(args.Contains("/scan-test")){var report=DeviceCheck.Run();File.WriteAllText(Path.Combine(Environment.CurrentDirectory,"tests","device-check.txt"),report.Format(language));return;}
   if(args.Contains("/render-all")){string dir=Path.Combine(Environment.CurrentDirectory,"tests","screenshots");Directory.CreateDirectory(dir);foreach(var l in SetupLocalization.All){language=l;using(var form=CreateForm(false)){form.Show();Application.DoEvents();using(var bmp=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(bmp,new Rectangle(Point.Empty,bmp.Size));bmp.Save(Path.Combine(dir,"setup-"+l.Code+".png"));}form.Close();}}return;}
   try{string saved=Path.Combine(Folder,"language.txt");if(File.Exists(saved))language=SetupLocalization.Resolve(File.ReadAllText(saved).Trim());}catch{}
+  if(args.Length>=1&&args[0]=="/update"){Update(args.Length>1?args[1]:null);return;}
   if(args.Length==3&&args[0]=="/finish-uninstall"){language=SetupLocalization.Resolve(args[2]);FinishRemove(args[1]);return;}
   Application.Run(CreateForm(args.Contains("/uninstall")));
  }
