@@ -8,7 +8,7 @@ namespace FSMigrator {
 public sealed class AppLanguage {
  public string Code {get;private set;} public string Name {get;private set;} readonly Dictionary<string,string> strings;
  public AppLanguage(string code,string name,string[] keys,string[] values){if(values.Length!=keys.Length)throw new InvalidDataException("Invalid app translation: "+code+" ("+values.Length+"/"+keys.Length+")");Code=code;Name=name;strings=keys.Zip(values,(k,v)=>new{k,v}).ToDictionary(x=>x.k,x=>x.v);}
- public string this[string key]{get{return strings.ContainsKey(key)?strings[key]:key;}}
+ public string this[string key]{get{return strings.ContainsKey(key)?strings[key]:AppLocalization.Extra(Code,key);}}
  public override string ToString(){return Name;}
 }
 public static class AppLocalization {
@@ -30,6 +30,46 @@ public static class AppLocalization {
   A("ja","日本語","両方のシミュレーターを確認し、転送を準備しています…|転送の準備ができました|1つの操作が必要です|設定が自動的に検出され、対応付けられました。変更前に完全なバックアップを作成して検証します。|互換性のある設定はまだ見つかっていません。|更新するプロファイル：{0}|割り当て：{0}|軸設定：{0}|対応が不明確なプロファイルは変更しません。選択は不要です。|Steam、MSFS 2020、MSFS 2024を完全に終了してください。|Flight Bridgeは何も変更していません。|設定を転送|再確認|最新のバックアップから復元|転送される内容|{0} · {1} · 検出したプロファイル：{2}|{0} → {1} · {2}件の割り当て、{3}軸|{0}件の共通コマンドは変更されません|バックアップ、言語、診断|完全なバックアップの保存先：|保存先を変更…|匿名レポートを保存|前の操作が中断されました。先に最新のバックアップから復元してください。|レポートを「ドキュメント → Flight Bridge」に保存しました。|確認後に設定が変更されました。再確認してください。|完了しました。完全なバックアップを検証し、設定を書き込みました。SteamとMSFS 2024を起動してください。|設定を転送しました。\n\n1. SteamとMSFS 2024を起動します。\n2. 飛行前に軸とボタンを確認します。\n3. 必要ならゲームとSteamを終了し、最新のバックアップから復元します。\n\nバックアップ：\n{0}|転送完了|復元できるバックアップはありません。|このバックアップは別のゲームインストールのものです。|元の設定を復元して検証しました。|復元完了|完全なバックアップの保存先|操作を完了できませんでした。匿名レポートを保存して再試行してください。|言語"),
   A("ko","한국어","두 시뮬레이터를 확인하고 전송을 준비하는 중…|전송 준비 완료|한 가지 작업이 필요합니다|설정을 자동으로 찾아 연결했습니다. 변경 전에 전체 백업을 만들고 검증합니다.|호환되는 설정을 아직 찾지 못했습니다.|업데이트할 프로필: {0}|할당: {0}|축 설정: {0}|모호한 프로필은 변경하지 않습니다. 선택할 필요가 없습니다.|Steam, MSFS 2020, MSFS 2024를 완전히 종료하세요.|Flight Bridge가 아무것도 변경하지 않았습니다.|설정 전송|다시 확인|최근 백업에서 복원|전송할 내용|{0} · {1} · 찾은 프로필: {2}|{0} → {1} · 할당 {2}개, 축 {3}개|일반 명령 {0}개는 변경되지 않습니다|백업, 언어 및 진단|전체 백업 저장 위치:|위치 변경…|익명 보고서 저장|이전 작업이 중단되었습니다. 먼저 최근 백업에서 복원하세요.|보고서를 문서 → Flight Bridge에 저장했습니다.|확인 후 설정이 변경되었습니다. 다시 확인하세요.|완료되었습니다. 전체 백업을 검증하고 설정을 기록했습니다. Steam과 MSFS 2024를 시작하세요.|설정을 전송했습니다.\n\n1. Steam과 MSFS 2024를 시작합니다.\n2. 비행 전에 축과 버튼을 확인합니다.\n3. 필요한 경우 게임과 Steam을 종료한 뒤 최근 백업에서 복원합니다.\n\n백업:\n{0}|전송 완료|복원할 백업이 없습니다.|이 백업은 다른 게임 설치에 속합니다.|원래 설정을 복원하고 검증했습니다.|복원 완료|전체 백업 저장 위치|작업을 완료할 수 없습니다. 익명 보고서를 저장하고 다시 시도하세요.|언어")
  };
+ // Strings added in 0.5.2: Russian and English. Other languages fall back to English until translated.
+ static readonly Dictionary<string,string[]> Added=new Dictionary<string,string[]>{
+  {"ChoicesTitle",new[]{"Выберите, откуда переносить","Choose where settings come from"}},
+  {"ChoicesHelp",new[]{"Для этих профилей MSFS 2024 в MSFS 2020 есть несколько подходящих профилей. Выберите нужный — выбор запомнится.","Several MSFS 2020 profiles fit these MSFS 2024 profiles. Pick one; the choice is remembered."}},
+  {"ChoiceFor",new[]{"MSFS 2024: «{0}» ({1})","MSFS 2024: “{0}” ({1})"}},
+  {"ChoosePrompt",new[]{"— выберите профиль MSFS 2020 —","— choose an MSFS 2020 profile —"}},
+  {"DontTransfer",new[]{"Не переносить в этот профиль","Do not transfer into this profile"}},
+  {"MissingTitle",new[]{"Устройства без профиля в MSFS 2024","Devices without an MSFS 2024 profile"}},
+  {"MissingHelp",new[]{"В MSFS 2024 для этих устройств ещё нет сохранённого профиля, поэтому записывать некуда. Запустите MSFS 2024 → Параметры → Управление, выберите устройство и сохраните профиль (менять ничего не нужно). Закройте игру и Steam и нажмите «Проверить снова».","MSFS 2024 has no saved profile for these devices yet, so there is nowhere to write. Start MSFS 2024 → Options → Controls, select the device and save a profile (no changes needed). Close the game and Steam, then press “Check again”."}},
+  {"AddedActions",new[]{"добавлено действий: {0}","actions added: {0}"}},
+  {"ConfirmTitle",new[]{"Подтвердите перенос","Confirm transfer"}},
+  {"ConfirmText",new[]{"Будут изменены профили MSFS 2024:\n\n{0}\n\nПеред записью Flight Bridge сделает полную проверенную резервную копию. Steam и MSFS должны быть закрыты.\n\nПродолжить?","These MSFS 2024 profiles will be changed:\n\n{0}\n\nA complete verified backup is made before writing. Steam and MSFS must be closed.\n\nContinue?"}},
+  {"Backups",new[]{"Резервные копии…","Backups…"}},
+  {"BackupsTitle",new[]{"Резервные копии Flight Bridge","Flight Bridge backups"}},
+  {"BackupsEmpty",new[]{"Резервных копий пока нет.","No backups yet."}},
+  {"BackupLine",new[]{"{0} · {1} · изменено профилей: {2}","{0} · {1} · profiles changed: {2}"}},
+  {"RestoreSelected",new[]{"Вернуть как было до этого переноса","Restore the state before this transfer"}},
+  {"OpenFolder",new[]{"Открыть папку","Open folder"}},
+  {"Close",new[]{"Закрыть","Close"}},
+  {"RestoreConfirm",new[]{"Вернуть профили MSFS 2024 к состоянию до переноса от {0}?\n\nSteam и MSFS должны быть закрыты.","Restore the MSFS 2024 profiles to the state before the transfer of {0}?\n\nSteam and MSFS must be closed."}},
+  {"StateCompleted",new[]{"перенос выполнен","transfer done"}},
+  {"StateRestored",new[]{"уже возвращено","already restored"}},
+  {"StatePending",new[]{"прерван — нужно вернуть","interrupted — restore needed"}},
+  {"StateRestoring",new[]{"возврат прерван — повторите","restore interrupted — repeat it"}},
+  {"StatePreparing",new[]{"не начат, ничего не менялось","not started, nothing changed"}},
+  {"StateInvalid",new[]{"повреждена, пропущена","damaged, skipped"}},
+  {"CheckUpdates",new[]{"Проверить обновления","Check for updates"}},
+  {"UpdateAvailable",new[]{"Доступна новая версия Flight Bridge {0} (у вас {1}).","Flight Bridge {0} is available (you have {1})."}},
+  {"UpdateInstall",new[]{"Обновить","Update"}},
+  {"UpdateNone",new[]{"У вас последняя версия ({0}).","You have the latest version ({0})."}},
+  {"UpdateFailed",new[]{"Не удалось проверить обновления: {0}","Could not check for updates: {0}"}},
+  {"UpdateDownloading",new[]{"Загружаю обновление… {0}%","Downloading the update… {0}%"}},
+  {"UpdateConfirm",new[]{"Скачать и установить Flight Bridge {0}?\n\nПрограмма закроется, обновится и запустится снова. Профили и резервные копии не затрагиваются.\n\nЧто нового:\n{1}","Download and install Flight Bridge {0}?\n\nThe program will close, update and start again. Profiles and backups are not touched.\n\nWhat's new:\n{1}"}},
+  {"Busy",new[]{"Идёт запись. Закрыть программу можно после её окончания.","Writing is in progress. You can close the program when it finishes."}},
+  {"VersionLabel",new[]{"Версия {0}","Version {0}"}},
+  {"Planned",new[]{"Что изменится","What will change"}},
+  {"Notes",new[]{"Пояснения","Notes"}},
+ };
+ public static string Extra(string code,string key){string[] v;if(!Added.TryGetValue(key,out v))return key;return code=="ru"?v[0]:v[1];}
+ public static IEnumerable<string> ExtraKeys{get{return Added.Keys;}}
  public static AppLanguage Resolve(string code){string shortCode=(code??"en").Split('-')[0].ToLowerInvariant();return All.FirstOrDefault(x=>x.Code==shortCode)??All[0];}
 }
 }
