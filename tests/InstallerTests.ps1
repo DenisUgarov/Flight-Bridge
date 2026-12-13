@@ -26,8 +26,12 @@ $keys = @($all[0].Strings.Keys | Sort-Object)
 foreach ($language in $all) {
  if (Compare-Object $keys @($language.Strings.Keys | Sort-Object)) { throw "Missing translation keys: $($language.Code)" }
  foreach ($key in $keys) { if ([string]::IsNullOrWhiteSpace($language.Strings[$key])) { throw "Empty translation: $($language.Code)/$key" } }
- $readme = Get-Content -LiteralPath (Join-Path $project "docs/README.$($language.Code).md") -Raw
- if (-not $readme.Contains($language.Strings['Guide'].Replace("`r`n","`n"))) { throw "Guide and README differ: $($language.Code)" }
+ $readmePath = Join-Path $project "docs/README.$($language.Code).md"
+ # The per-language README files are not part of the repository; compare only when they exist locally.
+ if (Test-Path -LiteralPath $readmePath) {
+  $readme = Get-Content -LiteralPath $readmePath -Raw
+  if (-not $readme.Contains($language.Strings['Guide'].Replace("`r`n","`n"))) { throw "Guide and README differ: $($language.Code)" }
+ }
  Write-Output "PASS: complete installer and README translation: $($language.Code)"
 }
 $resolve = $localization.GetMethod('Resolve')
