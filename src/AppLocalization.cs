@@ -67,6 +67,21 @@ public static class AppLocalization {
   {"VersionLabel",new[]{"Версия {0}","Version {0}"}},
   {"Planned",new[]{"Что изменится","What will change"}},
   {"Notes",new[]{"Пояснения","Notes"}},
+  {"ReplacesOwn",new[]{"заменит ваших назначений MSFS 2024: {0}","replaces your MSFS 2024 bindings: {0}"}},
+  {"OwnBindingsHint",new[]{"В этом профиле MSFS 2024 уже есть свои назначения ({0} будут заменены). Выберите явно, переносить ли в него.","This MSFS 2024 profile already has its own bindings ({0} would be replaced). Choose explicitly whether to transfer into it."}},
+  {"ConflictsTitle",new[]{"Одна кнопка или ось на нескольких командах","One button or axis on several commands"}},
+  {"ConflictsHelp",new[]{"MSFS 2024 так разрешает, но обычно это ошибка. Можно не переносить команду из 2020 — тогда в 2024 останется как было.","MSFS 2024 allows this, but it is usually a mistake. You can skip the 2020 command; MSFS 2024 then keeps its own setting."}},
+  {"ConflictLine",new[]{"«{0}», раздел {1}: {2}","“{0}”, section {1}: {2}"}},
+  {"ConflictSkip",new[]{"Не переносить {0}","Do not transfer {0}"}},
+  {"SkippedByYou",new[]{"«{0}»: не переносятся по вашему выбору: {1}","“{0}”: skipped by your choice: {1}"}},
+  {"ResetSkips",new[]{"Снова переносить все команды","Transfer all commands again"}},
+  {"PlanChanged",new[]{"План изменился, ничего не записано: {0}\nПроверьте новый план и подтвердите снова.","The plan changed, nothing was written: {0}\nCheck the new plan and confirm again."}},
+  {"LegacyTitle",new[]{"Найден перенос версии 0.5.0","A transfer made by version 0.5.0 was found"}},
+  {"LegacyText",new[]{"Версия 0.5.0 переносила настройки с ошибками. Сначала верните исходные профили из её резервной копии, затем Flight Bridge покажет новый план переноса для подтверждения.","Version 0.5.0 transferred settings with errors. First restore the original profiles from its backup; Flight Bridge then shows a new transfer plan to confirm."}},
+  {"LegacyButton",new[]{"Вернуть исходные профили","Restore the original profiles"}},
+  {"LegacyConfirm",new[]{"Вернуть профили MSFS 2024 к состоянию до переноса версией 0.5.0?\n\nНовый перенос после этого не начнётся сам — вы увидите план и подтвердите его отдельно.","Restore the MSFS 2024 profiles to the state before the version 0.5.0 transfer?\n\nNo new transfer starts by itself; you will see the plan and confirm it separately."}},
+  {"UndetectedConfirm",new[]{"Это хранилище MSFS 2024 сейчас не найдено среди установленных игр:\n{0}\n\nВозможно, игра переустановлена или вы вошли в другой аккаунт. Flight Bridge запишет только файлы, которые точно совпадают с записанными этим переносом. Продолжить?","This MSFS 2024 storage is not among the detected games right now:\n{0}\n\nThe game may have been reinstalled or another account is signed in. Flight Bridge only writes files that exactly match what this transfer wrote. Continue?"}},
+  {"BetaChannel",new[]{"Получать бета-версии","Receive beta versions"}},
  };
  public static string Extra(string code,string key){string[] v;if(!Added.TryGetValue(key,out v))return key;return code=="ru"?v[0]:v[1];}
  public static IEnumerable<string> ExtraKeys{get{return Added.Keys;}}

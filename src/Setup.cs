@@ -79,7 +79,11 @@ public static class Setup {
    for(int i=0;i<20&&Process.GetProcessesByName("FlightBridge").Length>0;i++)System.Threading.Thread.Sleep(500);
    Install();
    Process.Start(new ProcessStartInfo(Path.Combine(Folder,"FlightBridge.exe")){UseShellExecute=true,WorkingDirectory=Folder});
-  }catch(Exception e){MessageBox.Show(e.Message,T("InstallFailed"));}
+  }catch(Exception e){
+   MessageBox.Show(e.Message,T("InstallFailed"));
+   // The previous version stays in place (files are replaced one by one, atomically): start it again.
+   try{string old=Path.Combine(Folder,"FlightBridge.exe");if(File.Exists(old)&&Process.GetProcessesByName("FlightBridge").Length==0)Process.Start(new ProcessStartInfo(old){UseShellExecute=true,WorkingDirectory=Folder});}catch{}
+  }
  }
  [STAThread] public static void Main(string[] args){
   Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
