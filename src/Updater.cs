@@ -49,8 +49,13 @@ public static class Updater {
  static string Clean(string v) { v = (v ?? "").Trim(); return v.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? v.Substring(1) : v; }
  static int[] Numbers(string v) { return v.Split('.').Select(p => { int n; return int.TryParse(p, out n) ? n : 0; }).ToArray(); }
 
+ /// <summary>Beta channel: also offer GitHub pre-releases. Stable channel: only normal releases.
+ /// While the program is 0.x every release is a beta, so 0.x builds default to the beta channel.</summary>
+ public static bool DefaultBeta { get { return CompareVersions(BuildInfo.Version, "1.0.0") < 0; } }
+
  /// <summary>Parses the GitHub "list releases" JSON and returns the newest release that has an installer.</summary>
- public static ReleaseInfo Newest(string releasesJson) {
+ public static ReleaseInfo Newest(string releasesJson) { return Newest(releasesJson, true); }
+ public static ReleaseInfo Newest(string releasesJson, bool includePrerelease) {
   var list = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 }.Deserialize<List<Dictionary<string, object>>>(releasesJson);
   var found = new List<ReleaseInfo>();
   foreach (var r in list) {
@@ -66,6 +71,7 @@ public static class Updater {
     if (string.Equals(name, SetupAsset, StringComparison.OrdinalIgnoreCase)) info.SetupUrl = url;
     if (string.Equals(name, HashAsset, StringComparison.OrdinalIgnoreCase)) info.HashUrl = url;
    }
+   if (info.Prerelease && !includePrerelease) continue;
    if (info.SetupUrl != null && info.HashUrl != null) found.Add(info);
   }
   return found.OrderByDescending(x => x.Version, Comparer<string>.Create(CompareVersions)).FirstOrDefault();
@@ -73,10 +79,11 @@ public static class Updater {
  static object Get(Dictionary<string, object> d, string key) { object v; return d.TryGetValue(key, out v) ? v : null; }
 
  /// <summary>Returns a newer release than the running version, or null. Throws on network errors.</summary>
- public static ReleaseInfo CheckForUpdate() {
+ public static ReleaseInfo CheckForUpdate() { return CheckForUpdate(DefaultBeta); }
+ public static ReleaseInfo CheckForUpdate(bool includePrerelease) {
   using (var client = Client()) {
    string json = client.DownloadString("https://api.github.com/repos/" + Repository + "/releases?per_page=20");
-   var newest = Newest(json);
+   var newest = Newest(json, includePrerelease);
    return newest != null && CompareVersions(newest.Version, BuildInfo.Version) > 0 ? newest : null;
   }
  }

@@ -32,6 +32,8 @@ public static class AutomaticApp {
  static string Preferences { get { return Path.Combine(DataFolder, "backup-root.txt"); } }
  static string LanguagePreference { get { return Path.Combine(DataFolder, "language.txt"); } }
  static string ChoicesFile { get { return Path.Combine(DataFolder, "choices.xml"); } }
+ static string ChannelFile { get { return Path.Combine(DataFolder, "update-channel.txt"); } }
+ static bool BetaChannel { get { try { if (File.Exists(ChannelFile)) return File.ReadAllText(ChannelFile).Trim() != "stable"; } catch { } return Updater.DefaultBeta; } }
  static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(105, 120, 139));
  static readonly Brush ErrorBrush = new SolidColorBrush(Color.FromRgb(166, 54, 54));
 
@@ -104,19 +106,28 @@ public static class AutomaticApp {
   try { if (File.Exists(ChoicesFile)) foreach (var c in XDocument.Load(ChoicesFile).Root.Elements("Choice")) { string t = (string)c.Attribute("Target"), s = (string)c.Attribute("Source"); if (!string.IsNullOrEmpty(t) && s != null) result[t] = s; } } catch { }
   return result;
  }
- static void SaveChoice(string target, string source) {
-  var all = LoadChoices(); if (source == null) all.Remove(target); else all[target] = source;
-  Directory.CreateDirectory(DataFolder);
-  new XDocument(new XElement("Choices", all.Select(p => new XElement("Choice", new XAttribute("Target", p.Key), new XAttribute("Source", p.Value))))).Save(ChoicesFile);
+ static Dictionary<string, HashSet<string>> LoadSkips() {
+  var result = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+  try { if (File.Exists(ChoicesFile)) foreach (var c in XDocument.Load(ChoicesFile).Root.Elements("Skip")) { string t = (string)c.Attribute("Target"), a = (string)c.Attribute("Action"); if (string.IsNullOrEmpty(t) || string.IsNullOrEmpty(a)) continue; if (!result.ContainsKey(t)) result[t] = new HashSet<string>(); result[t].Add(a); } } catch { }
+  return result;
  }
+ static void SaveAll(Dictionary<string, string> choices, Dictionary<string, HashSet<string>> skips) {
+  Directory.CreateDirectory(DataFolder);
+  new XDocument(new XElement("Choices",
+   choices.Select(p => new XElement("Choice", new XAttribute("Target", p.Key), new XAttribute("Source", p.Value))),
+   skips.SelectMany(p => p.Value.Select(a => new XElement("Skip", new XAttribute("Target", p.Key), new XAttribute("Action", a)))))).Save(ChoicesFile);
+ }
+ static void SaveChoice(string target, string source) { var all = LoadChoices(); if (source == null) all.Remove(target); else all[target] = source; SaveAll(all, LoadSkips()); }
+ static void SkipActions(string target, IEnumerable<string> actions) { var skips = LoadSkips(); if (!skips.ContainsKey(target)) skips[target] = new HashSet<string>(); foreach (var a in actions) skips[target].Add(a); SaveAll(LoadChoices(), skips); }
+ static void ResetSkips(string target) { var skips = LoadSkips(); skips.Remove(target); SaveAll(LoadChoices(), skips); }
 
  // ---------- scan and draw ----------
  static async void Scan() {
   window.IsEnabled = false; content.Children.Clear(); content.Children.Add(Text("Flight Bridge", 30)); content.Children.Add(Text(L("Scanning"), 18, Muted));
   try {
-   var choices = LoadChoices();
+   var choices = LoadChoices(); var skips = LoadSkips();
    stores = await Task.Run(() => AutoMigration.Discover());
-   plan = await Task.Run(() => AutoMigration.Build(stores, choices));
+   plan = await Task.Run(() => AutoMigration.Build(stores, choices, skips));
    legacyRepair = SafeSessions().FirstOrDefault(m => SafeLegacyRepair(m));
    Draw();
   } catch (Exception ex) { DrawFailure(L("OperationFailed"), ErrorText(ex)); }
@@ -124,17 +135,24 @@ public static class AutomaticApp {
  }
 
  static void Rebuild() {
-  try { plan = AutoMigration.Build(stores, LoadChoices()); Draw(); } catch (Exception ex) { DrawFailure(L("OperationFailed"), ErrorText(ex)); }
+  try { plan = AutoMigration.Build(stores, LoadChoices(), LoadSkips()); Draw(); } catch (Exception ex) { DrawFailure(L("OperationFailed"), ErrorText(ex)); }
  }
 
  static void Draw() {
   bool repair = legacyRepair != null;
   content.Children.Clear();
-  content.Children.Add(Text(plan.Ready || repair ? L("Ready") : L("Action"), 26));
-  string intro = repair ? (language.Code == "ru" ? "Найдена запись предыдущей версии. Flight Bridge сам вернёт исходный профиль и сразу выполнит исправленный перенос." : L("ReadyDescription"))
-   : plan.Ready ? L("ReadyDescription")
+  content.Children.Add(Text(plan.Ready && !repair ? L("Ready") : L("Action"), 26));
+  string intro = plan.Ready ? L("ReadyDescription")
    : (language.Code == "ru" ? plan.Issues.FirstOrDefault() : null) ?? L("NoCompatible");
   content.Children.Add(Text(intro, 15, Muted));
+
+  if (repair) {
+   var box = new StackPanel();
+   box.Children.Add(Text(L("LegacyTitle"), 18));
+   box.Children.Add(Text(L("LegacyText"), 13, Muted));
+   box.Children.Add(MakeButton(L("LegacyButton"), RepairLegacy, true));
+   content.Children.Add(Card(box));
+  }
 
   if (plan.Changes.Count > 0) {
    var summary = new StackPanel();
@@ -142,6 +160,26 @@ public static class AutomaticApp {
    summary.Children.Add(Text(F("Profiles", plan.Changes.Count) + "   ·   " + F("Assignments", plan.Changes.Sum(p => p.Copied)) + "   ·   " + F("Axes", plan.Changes.Sum(p => p.Axes)), 14, Muted));
    foreach (var change in plan.Changes) summary.Children.Add(Text("• " + ChangeLine(change), 13));
    content.Children.Add(Card(summary));
+  }
+
+  var conflicts = plan.Changes.SelectMany(c => c.Conflicts.Select(x => new { Change = c, Conflict = x })).ToList();
+  var skips = LoadSkips();
+  var skipped = plan.Choices.Where(c => skips.ContainsKey(c.Target.Path) && skips[c.Target.Path].Count > 0).ToList();
+  if (conflicts.Count > 0 || skipped.Count > 0) {
+   var box = new StackPanel();
+   box.Children.Add(Text(L("ConflictsTitle"), 18));
+   if (conflicts.Count > 0) box.Children.Add(Text(L("ConflictsHelp"), 13, Muted));
+   foreach (var item in conflicts) {
+    string target = item.Change.Target.Path; var transferred = item.Conflict.Transferred.ToList();
+    box.Children.Add(Text(F("ConflictLine", item.Change.Target.Name, item.Conflict.Context, string.Join(", ", item.Conflict.Actions)), 13));
+    box.Children.Add(MakeButton(F("ConflictSkip", string.Join(", ", transferred)), () => { SkipActions(target, transferred); Rebuild(); }));
+   }
+   foreach (var choice in skipped) {
+    string target = choice.Target.Path;
+    box.Children.Add(Text(F("SkippedByYou", choice.Target.Name, string.Join(", ", skips[target])), 13, Muted));
+    box.Children.Add(MakeButton(L("ResetSkips"), () => { ResetSkips(target); Rebuild(); }));
+   }
+   content.Children.Add(Card(box));
   }
 
   if (plan.Choices.Count > 0) {
@@ -163,14 +201,15 @@ public static class AutomaticApp {
   status = Text(plan.Ready || repair ? L("CloseApps") : L("NothingChanged"), 14);
   content.Children.Add(status);
   var actions = new WrapPanel();
-  transfer = MakeButton(L("Transfer"), Transfer, true); transfer.IsEnabled = plan.Ready || repair; actions.Children.Add(transfer);
+  transfer = MakeButton(L("Transfer"), Transfer, true); transfer.IsEnabled = plan.Ready && !repair; actions.Children.Add(transfer);
   actions.Children.Add(MakeButton(L("Rescan"), Scan));
   actions.Children.Add(MakeButton(L("Backups"), ShowBackups));
   content.Children.Add(actions);
 
   var details = new StackPanel();
   foreach (var store in plan.Stores) details.Children.Add(Text(F("GameProfiles", store.Year == "2020" ? "MSFS 2020" : "MSFS 2024", store.Edition == "Steam" ? "Steam" : "Microsoft Store", store.Profiles.Count), 13));
-  foreach (var change in plan.Changes) foreach (var skipped in change.Skipped.Take(40)) details.Children.Add(Text("   − " + change.Target.Name + ": " + skipped, 12, Muted));
+  foreach (var change in plan.Changes) foreach (var warning in change.Warnings.Take(40)) details.Children.Add(Text("   ! " + change.Target.Name + ": " + warning, 12, Muted));
+  foreach (var change in plan.Changes) foreach (var line in change.Skipped.Take(40)) details.Children.Add(Text("   − " + change.Target.Name + ": " + line, 12, Muted));
   if (language.Code == "ru") { foreach (var issue in plan.Issues.Skip(1)) details.Children.Add(Text(issue, 12, ErrorBrush)); foreach (var notice in plan.Notices) details.Children.Add(Text(notice, 12, Muted)); }
   content.Children.Add(new Expander { Header = L("Details"), Content = details, Margin = new Thickness(0, 14, 0, 4) });
 
@@ -179,6 +218,9 @@ public static class AutomaticApp {
   backup.Children.Add(MakeButton(L("ChangeBackup"), ChooseBackupRoot));
   backup.Children.Add(MakeButton(L("SaveReport"), SaveDiagnostic));
   backup.Children.Add(MakeButton(L("CheckUpdates"), () => CheckUpdates(true)));
+  var beta = new CheckBox { Content = L("BetaChannel"), IsChecked = BetaChannel, Margin = new Thickness(0, 6, 0, 6), FontSize = 13 };
+  beta.Click += (s, e) => { Directory.CreateDirectory(DataFolder); File.WriteAllText(ChannelFile, beta.IsChecked == true ? "beta" : "stable"); };
+  backup.Children.Add(beta);
   content.Children.Add(new Expander { Header = L("BackupSection"), Content = backup, Margin = new Thickness(0, 4, 0, 0) });
 
   if (SafeSessions().Any(m => SafeState(m) == "Pending" || SafeState(m) == "Restoring")) { transfer.IsEnabled = false; ShowStatus(L("Interrupted"), true); }
@@ -187,6 +229,7 @@ public static class AutomaticApp {
  static string ChangeLine(Plan change) {
   string line = F("ChangeResult", change.Source.Name, change.Target.Name, change.Copied, change.Axes);
   if (change.Added > 0) line += ", " + F("AddedActions", change.Added);
+  if (change.Replaced > 0) line += ", " + F("ReplacesOwn", change.Replaced);
   if (change.Skipped.Count > 0) line += ", " + F("Unchanged", change.Skipped.Count);
   return line;
  }
@@ -194,6 +237,7 @@ public static class AutomaticApp {
  static UIElement ChoiceRow(ProfileChoice choice) {
   var row = new StackPanel { Margin = new Thickness(0, 8, 0, 4) };
   row.Children.Add(Text(F("ChoiceFor", choice.Target.Name, AutoMigration.Device(choice.Target)), 14));
+  if (choice.ChosenPath == null && choice.Replaced > 0) row.Children.Add(Text(F("OwnBindingsHint", choice.Replaced), 12, ErrorBrush));
   var items = new List<KeyValuePair<string, string>>();
   if (choice.ChosenPath == null) items.Add(new KeyValuePair<string, string>(null, L("ChoosePrompt")));
   foreach (var c in choice.Candidates) items.Add(new KeyValuePair<string, string>(c.Path, c.Name + "  ·  " + F("Assignments", c.Device.Descendants("Action").Count(a => a.Elements("Primary").Any() || a.Elements("Secondary").Any())) + "  ·  " + File.GetLastWriteTime(c.Path).ToString("yyyy-MM-dd")));
@@ -226,25 +270,37 @@ public static class AutomaticApp {
  // ---------- transfer ----------
  static async void Transfer() {
   string list = string.Join("\n", plan.Changes.Select(c => "• " + ChangeLine(c)));
-  if (legacyRepair == null && MessageBox.Show(window, F("ConfirmText", list), L("ConfirmTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+  if (MessageBox.Show(window, F("ConfirmText", list), L("ConfirmTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+  var approved = PlanApproval.Of(plan);
   window.IsEnabled = false; busy = true;
   try {
    AutoMigration.RequireClosed(plan.Stores);
-   if (legacyRepair != null) {
-    var current = AutoMigration.Discover();
-    MigrationTransaction.CheckInstallation(legacyRepair, current);
-    string repair = legacyRepair;
-    await Task.Run(() => MigrationTransaction.Restore(repair, () => AutoMigration.RequireClosed(current)));
-    legacyRepair = null;
-   }
-   var choices = LoadChoices();
-   var fresh = await Task.Run(() => AutoMigration.Build(AutoMigration.Discover(), choices));
-   if (!fresh.Ready) throw new IOException("StateChanged");
-   if (fresh.Changes.Count != plan.Changes.Count || fresh.Changes.Any(p => !plan.Changes.Any(old => old.Source.Path == p.Source.Path && old.Target.Path == p.Target.Path))) throw new IOException("StateChanged");
+   var choices = LoadChoices(); var skips = LoadSkips();
+   var fresh = await Task.Run(() => AutoMigration.Build(AutoMigration.Discover(), choices, skips));
+   // Write only what the user confirmed: same files, same contents, same result (FB-003).
+   string difference = fresh.Ready ? approved.Difference(fresh) : L("StateChanged");
+   if (difference != null) { busy = false; plan = fresh; Draw(); ShowStatus(F("PlanChanged", difference), true); return; }
    string result = await Task.Run(() => MigrationTransaction.Execute(fresh, backupRoot, () => AutoMigration.RequireClosed(fresh.Stores), null));
    busy = false;
    transfer.IsEnabled = false; ShowStatus(L("TransferDone"));
    MessageBox.Show(window, F("TransferMessage", Path.GetDirectoryName(result)), L("TransferTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
+  } catch (Exception ex) { ShowStatus(ErrorText(ex), true); }
+  finally { busy = false; window.IsEnabled = true; }
+ }
+
+ /// <summary>Step 1 of repairing a 0.5.0 transfer: restore only, then rescan. The new transfer is confirmed separately (FB-004).</summary>
+ static async void RepairLegacy() {
+  if (legacyRepair == null) return;
+  if (MessageBox.Show(window, L("LegacyConfirm"), L("LegacyTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+  window.IsEnabled = false; busy = true;
+  try {
+   var current = await Task.Run(() => AutoMigration.Discover());
+   AutoMigration.RequireClosed(current);
+   string repair = legacyRepair;
+   await Task.Run(() => { MigrationTransaction.CheckInstallation(repair, current); MigrationTransaction.Restore(repair, () => AutoMigration.RequireClosed(current)); });
+   busy = false; window.IsEnabled = true;
+   MessageBox.Show(window, L("Restored"), L("RestoreTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
+   Scan();
   } catch (Exception ex) { ShowStatus(ErrorText(ex), true); }
   finally { busy = false; window.IsEnabled = true; }
  }
@@ -281,6 +337,8 @@ public static class AutomaticApp {
     var current = await Task.Run(() => AutoMigration.Discover());
     AutoMigration.RequireClosed(current);
     await Task.Run(() => MigrationTransaction.CheckInstallation(manifest, current));
+    var undetected = await Task.Run(() => MigrationTransaction.UndetectedRoots(manifest, current));
+    if (undetected.Count > 0 && MessageBox.Show(dialog, F("UndetectedConfirm", string.Join("\n", undetected)), L("RestoreTitle"), MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
     await Task.Run(() => MigrationTransaction.Restore(manifest, () => AutoMigration.RequireClosed(current)));
     message.Foreground = new SolidColorBrush(Color.FromRgb(64, 91, 74)); message.Text = L("Restored");
     MessageBox.Show(dialog, L("Restored"), L("RestoreTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
@@ -298,7 +356,8 @@ public static class AutomaticApp {
  // ---------- updates through GitHub Releases ----------
  static async void CheckUpdates(bool userAsked) {
   try {
-   update = await Task.Run(() => Updater.CheckForUpdate());
+   bool beta = BetaChannel;
+   update = await Task.Run(() => Updater.CheckForUpdate(beta));
    DrawUpdateBar();
    if (update == null && userAsked) MessageBox.Show(window, F("UpdateNone", BuildInfo.Version), "Flight Bridge", MessageBoxButton.OK, MessageBoxImage.Information);
   } catch (Exception ex) {

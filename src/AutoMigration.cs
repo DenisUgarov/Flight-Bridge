@@ -20,6 +20,7 @@ public sealed class ProfileChoice {
  public Profile Target;
  public List<Profile> Candidates=new List<Profile>();
  public string ChosenPath;   // null = not chosen yet, "" = leave this 2024 profile unchanged
+ public int Replaced;        // existing MSFS 2024 bindings the chosen source would replace
 }
 
 public sealed class AutomaticPlan {
@@ -155,8 +156,12 @@ public static class AutoMigration {
  }
 
  public static AutomaticPlan Build(List<Installation> stores){return Build(stores,new Dictionary<string,string>());}
- public static AutomaticPlan Build(List<Installation> stores,Dictionary<string,string> choices){
+ public static AutomaticPlan Build(List<Installation> stores,Dictionary<string,string> choices){return Build(stores,choices,null);}
+ /// <param name="choices">2024 profile path → chosen 2020 profile path, or "" to leave that 2024 profile unchanged.</param>
+ /// <param name="skips">2024 profile path → action names not to transfer into it.</param>
+ public static AutomaticPlan Build(List<Installation> stores,Dictionary<string,string> choices,Dictionary<string,HashSet<string>> skips){
   if(choices==null)choices=new Dictionary<string,string>();
+  if(skips==null)skips=new Dictionary<string,HashSet<string>>();
   var a=new AutomaticPlan{Stores=stores};var sources=stores.Where(s=>s.Year=="2020").ToList();var targets=stores.Where(s=>s.Year=="2024").ToList();
   var pairs=(from sourceItem in sources from targetItem in targets where sourceItem.Edition!="Steam"||targetItem.Edition!="Steam"||sourceItem.Account==targetItem.Account select new{Source=sourceItem,Target=targetItem}).ToList();
   var activePairs=pairs.Where(pair=>pair.Source.Active&&pair.Target.Active).ToList();if(activePairs.Count==1)pairs=activePairs;
@@ -177,19 +182,21 @@ public static class AutoMigration {
    if(string.Equals((string)t.Xml.Root.Element("FriendlyName").Attribute("Locked"),"true",StringComparison.OrdinalIgnoreCase))continue;
    var candidates=CompatibleSources(source,t,a.Catalog);
    if(candidates.Count==0){a.Notices.Add("Профиль «"+t.Name+"» ("+Device(t)+"): в MSFS 2020 нет профиля этого устройства с совместимыми назначениями.");continue;}
+   // Every 2024 profile gets its own row, so the user can always leave any of them unchanged (FB-001).
+   var choice=new ProfileChoice{Target=t,Candidates=candidates};a.Choices.Add(choice);
    string chosen;bool hasChoice=choices.TryGetValue(t.Path,out chosen);
-   List<Profile> pick;
-   if(hasChoice){
-    if(chosen==""){a.Notices.Add("Профиль «"+t.Name+"» оставлен без изменений по вашему выбору.");if(candidates.Count>1)a.Choices.Add(new ProfileChoice{Target=t,Candidates=candidates,ChosenPath=""});continue;}
-    pick=candidates.Where(s=>string.Equals(s.Path,chosen,StringComparison.OrdinalIgnoreCase)).ToList();
-   }else{
-    var byName=NameMatches(candidates,t);
-    pick=byName.Count==1?byName:(candidates.Count==1?candidates:new List<Profile>());
-   }
-   if(candidates.Count>1)a.Choices.Add(new ProfileChoice{Target=t,Candidates=candidates,ChosenPath=pick.Count==1?pick[0].Path:null});
-   if(pick.Count!=1){a.Notices.Add("Профиль «"+t.Name+"» ("+Device(t)+"): подходит несколько профилей MSFS 2020 — выберите нужный в списке.");continue;}
+   HashSet<string> skip;skips.TryGetValue(t.Path,out skip);
+   if(hasChoice&&chosen==""){choice.ChosenPath="";a.Notices.Add("Профиль «"+t.Name+"» оставлен без изменений по вашему выбору.");continue;}
+   Profile pick=null;bool automatic=false;
+   if(hasChoice)pick=candidates.FirstOrDefault(c=>string.Equals(c.Path,chosen,StringComparison.OrdinalIgnoreCase));
+   if(pick==null){var byName=NameMatches(candidates,t);if(byName.Count==1)pick=byName[0];else if(candidates.Count==1){pick=candidates[0];automatic=true;}}
+   if(pick==null){a.Notices.Add("Профиль «"+t.Name+"» ("+Device(t)+"): подходит несколько профилей MSFS 2020 — выберите нужный в списке.");continue;}
    try{
-    var p=Engine.Analyze(pick[0],t,true,a.Catalog);
+    var p=Engine.Analyze(pick,t,true,a.Catalog,skip);
+    choice.Replaced=p.Replaced;
+    // A single source chosen only because it is the only one must not silently replace the user's own 2024 bindings.
+    if(automatic&&p.Replaced>0){a.Notices.Add("В профиле «"+t.Name+"» уже есть свои назначения ("+p.Replaced+" будут заменены). Выберите в списке, переносить ли в него.");continue;}
+    choice.ChosenPath=pick.Path;
     var friendly=p.Output.Root.Element("FriendlyName");friendly.ReplaceWith(new XElement(t.Xml.Root.Element("FriendlyName")));p.OutputName=t.Name;
     if((p.Copied>0||p.Axes>0)&&!Engine.SameContent(p.Output,t.Xml))a.Changes.Add(p);
     else if(p.Copied>0||p.Axes>0){alreadyCurrent=true;a.Notices.Add("Профиль «"+t.Name+"» уже содержит эти настройки.");}
@@ -223,6 +230,7 @@ public static class AutoMigration {
  }
 
  /// <summary>Full local report for --plan-report: names of profiles and what would change. Contains no account ids or paths.</summary>
+ static bool IsAxisFlag(string flag){int f;return int.TryParse(flag,out f)&&(f&4)!=0;}
  public static string DetailedReport(AutomaticPlan a){
   var b=new System.Text.StringBuilder();
   b.AppendLine("Flight Bridge "+BuildInfo.Version+" plan report, "+DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
@@ -231,6 +239,10 @@ public static class AutoMigration {
   foreach(var i in a.Issues)b.AppendLine("ISSUE: "+i);
   foreach(var p in a.Changes){
    b.AppendLine("CHANGE: \""+p.Source.Name+"\" ("+Device(p.Source)+") -> \""+p.Target.Name+"\" ("+Device(p.Target)+"): bindings="+p.Copied+", axes="+p.Axes+", added actions="+p.Added+", other context="+p.Relocated+", skipped="+p.Skipped.Count);
+   if(p.Replaced>0)b.AppendLine("   replaces own MSFS 2024 bindings ("+p.Replaced+"): "+string.Join(", ",p.ReplacedActions));
+   foreach(var c in p.Conflicts)b.AppendLine("   conflict in "+c.Context+" (KEY "+c.Keys+"): "+string.Join(", ",c.Actions)+"; transferred: "+string.Join(", ",c.Transferred));
+   // MSFS 2020 button flags other than 2 (1, 258, ...) are not carried over: the MSFS 2024 flag is kept. Listed for checking in the game.
+   foreach(var x in p.Source.Device.Descendants("Action").Where(x=>(x.Elements("Primary").Any()||x.Elements("Secondary").Any())&&((string)x.Attribute("Flag")??"2")!="2"&&!IsAxisFlag((string)x.Attribute("Flag"))))b.AppendLine("   2020 flag "+(string)x.Attribute("Flag")+": "+(string)x.Attribute("ActionName"));
    foreach(var x in p.Skipped.Take(60))b.AppendLine("   skipped: "+x);
    foreach(var w in p.Warnings.Take(20))b.AppendLine("   warning: "+w);
   }

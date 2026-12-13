@@ -21,6 +21,7 @@ foreach ($name in @('FlightBridge.exe', 'README.md')) {
 }
 $localization = $installer.GetType('SetupLocalization', $true)
 $all = $localization.GetField('All').GetValue($null)
+$script:skipped = 0
 if ($all.Count -ne 13) { throw 'Expected 13 installer languages' }
 $keys = @($all[0].Strings.Keys | Sort-Object)
 foreach ($language in $all) {
@@ -28,15 +29,19 @@ foreach ($language in $all) {
  foreach ($key in $keys) { if ([string]::IsNullOrWhiteSpace($language.Strings[$key])) { throw "Empty translation: $($language.Code)/$key" } }
  $readmePath = Join-Path $project "docs/README.$($language.Code).md"
  # The per-language README files are not part of the repository; compare only when they exist locally.
+ Write-Output "PASS: complete installer translation: $($language.Code)"
  if (Test-Path -LiteralPath $readmePath) {
   $readme = Get-Content -LiteralPath $readmePath -Raw
   if (-not $readme.Contains($language.Strings['Guide'].Replace("`r`n","`n"))) { throw "Guide and README differ: $($language.Code)" }
+  Write-Output "PASS: installer guide matches README.$($language.Code).md"
+ } else {
+  $script:skipped++
+  Write-Output "SKIP: docs/README.$($language.Code).md is not in the repository; guide-vs-README comparison not run"
  }
- Write-Output "PASS: complete installer and README translation: $($language.Code)"
 }
 $resolve = $localization.GetMethod('Resolve')
 foreach ($pair in @(@('en-US','en'),@('ru-RU','ru'),@('zh-CN','zh'),@('pt-BR','pt'),@('de-AT','de'),@('xx-XX','en'))) {
  if ($resolve.Invoke($null,@($pair[0])).Code -ne $pair[1]) { throw 'Language fallback failed' }
 }
 Write-Output 'PASS: regional language selection and English fallback'
-Write-Output '4 installer payload/update checks + 13 translation checks + language fallback passed. No app installed or registry changed.'
+Write-Output "4 installer payload/update checks + 13 translation checks + language fallback passed; README comparisons skipped: $script:skipped. No app installed or registry changed."

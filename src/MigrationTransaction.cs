@@ -83,6 +83,12 @@ public static class MigrationTransaction {
   var roots=new HashSet<string>(current.Select(s=>Path.GetFullPath(s.Root).TrimEnd('\\')),StringComparer.OrdinalIgnoreCase);
   foreach(var c in doc.Root.Elements("Change")){string root=((string)stores[(int)c.Attribute("Store")].Attribute("Root")).TrimEnd('\\');if(!roots.Contains(root)&&!Directory.Exists(root))throw new IOException("WrongInstall");}
  }
+ /// <summary>Changed MSFS 2024 stores of this backup that discovery does not see right now (folder exists but is not a detected installation). The UI asks before restoring into them.</summary>
+ public static List<string> UndetectedRoots(string manifest,IEnumerable<Installation> current){
+  var doc=Verify(manifest);var stores=doc.Root.Elements("Store").ToList();
+  var roots=new HashSet<string>(current.Select(s=>Path.GetFullPath(s.Root).TrimEnd('\\')),StringComparer.OrdinalIgnoreCase);
+  return doc.Root.Elements("Change").Select(c=>((string)stores[(int)c.Attribute("Store")].Attribute("Root")).TrimEnd('\\')).Distinct(StringComparer.OrdinalIgnoreCase).Where(r=>!roots.Contains(r)).ToList();
+ }
  public static int ChangeCount(string manifest){try{return Load(manifest).Root.Elements("Change").Count();}catch{return 0;}}
 
  public static bool HasEffectiveChanges(string manifest){
@@ -90,7 +96,9 @@ public static class MigrationTransaction {
   return doc.Root.Elements("Change").Any(c=>{var store=stores[(int)c.Attribute("Store")];string relative=(string)c.Attribute("Path");string before=(string)store.Elements("File").Single(f=>(string)f.Attribute("Path")==relative).Attribute("SHA256");return before!=(string)c.Attribute("After");});
  }
  public static bool NeedsLegacyRepair(string manifest){
-  var doc=Verify(manifest);if((string)doc.Root.Attribute("State")!="Completed"||doc.Root.Attribute("AppVersion")!=null)return false;var stores=doc.Root.Elements("Store").ToList();bool effective=false;
+  // Cheap check first: only 0.5.0 journals (no AppVersion) can need repair; avoids hashing every backup at start-up.
+  var head=Load(manifest);if((string)head.Root.Attribute("State")!="Completed"||head.Root.Attribute("AppVersion")!=null)return false;
+  var doc=Verify(manifest);var stores=doc.Root.Elements("Store").ToList();bool effective=false;
   foreach(var c in doc.Root.Elements("Change")){var store=stores[(int)c.Attribute("Store")];string relative=(string)c.Attribute("Path");string before=(string)store.Elements("File").Single(f=>(string)f.Attribute("Path")==relative).Attribute("SHA256");if(before!=(string)c.Attribute("After"))effective=true;string target=Inside((string)store.Attribute("Root"),relative);if(!File.Exists(target)||Engine.Hash(target)!=(string)c.Attribute("After"))return false;}
   return effective;
  }

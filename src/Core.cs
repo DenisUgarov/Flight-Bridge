@@ -52,8 +52,10 @@ public sealed class Profile {
   return text.Append("\n").ToString();
  }
 }
+/// <summary>One physical button/axis bound to several different actions in one MSFS 2024 context after the transfer.</summary>
+public sealed class Conflict { public string Context, Keys; public List<string> Actions=new List<string>(); public List<string> Transferred=new List<string>(); }
 public sealed class Plan {
- public Profile Source,Target; public XDocument Output; public int Copied, Axes, Relocated, Added; public List<string> Skipped=new List<string>(); public List<string> Warnings=new List<string>(); public string OutputName;
+ public Profile Source,Target; public XDocument Output; public int Copied, Axes, Relocated, Added, Replaced; public List<string> Skipped=new List<string>(); public List<string> Warnings=new List<string>(); public List<Conflict> Conflicts=new List<Conflict>(); public List<string> ReplacedActions=new List<string>(); public string OutputName;
  public string Report { get { return Source.Name+" → "+Target.Category+"\r\nНовое имя: "+OutputName+"\r\nБудет перенесено: " + Copied + " назначений. Настройки осей: " + Axes + ".\r\nВ другом контексте: "+Relocated+". Требуют ручной настройки: " + Skipped.Count + ".\r\n\r\n" + string.Join("\r\n",Warnings.Concat(Skipped)); } }
 }
 public static class Engine {
@@ -64,7 +66,9 @@ public static class Engine {
  static bool ValidBinding(XElement a) {int flag;return int.TryParse(Attr(a,"Flag"),out flag) && flag>=0 && flag<=65535 && a.Descendants("KEY").Any();}
  static long Id(string s) { long n; if(s.StartsWith("0x",StringComparison.OrdinalIgnoreCase)) return long.TryParse(s.Substring(2),System.Globalization.NumberStyles.HexNumber,null,out n)?n:-1; return long.TryParse(s,out n)?n:-1; }
  public static Plan Analyze(Profile source,Profile target,bool allowRelocated=false) {return Analyze(source,target,allowRelocated,null);}
- public static Plan Analyze(Profile source,Profile target,bool allowRelocated,ActionCatalog catalog) {
+ public static Plan Analyze(Profile source,Profile target,bool allowRelocated,ActionCatalog catalog) {return Analyze(source,target,allowRelocated,catalog,null);}
+ /// <param name="skip">Action names the user chose not to transfer into this target (kept as they are in MSFS 2024).</param>
+ public static Plan Analyze(Profile source,Profile target,bool allowRelocated,ActionCatalog catalog,ICollection<string> skip) {
   if(source.Path.Equals(target.Path,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Выберите два разных профиля: из 2020 и из 2024.");
   string sp=Attr(source.Device,"ProductID"),tp=Attr(target.Device,"ProductID");
   if(Id(sp)<0 || Id(sp)!=Id(tp)) throw new InvalidDataException("Профили принадлежат разным устройствам или не содержат ProductID. Выберите профиль того же джойстика.");
@@ -76,6 +80,7 @@ public static class Engine {
   var used=new HashSet<XElement>();
   foreach(var a in source.Device.Descendants("Action").Where(a=>a.Elements("Primary").Any() || a.Elements("Secondary").Any())) {
    string name=Attr(a,"ActionName"), ctx=Attr(a.Parent,"ContextName");
+   if(skip!=null && skip.Contains(name)) {p.Skipped.Add(ctx+" / "+name+" — не переносится по вашему выбору");continue;}
    var matches=dest.Descendants("Action").Where(x=>Attr(x,"ActionName")==name && Attr(x.Parent,"ContextName")==ctx).ToList();
    bool relocated=false;
    if(matches.Count==0 && allowRelocated && name.StartsWith("KEY_",StringComparison.Ordinal)) {matches=dest.Descendants("Action").Where(x=>Attr(x,"ActionName")==name).ToList();relocated=matches.Count==1;}
@@ -97,6 +102,10 @@ public static class Engine {
    // button flag (2); keeping it for an axis makes the axis dead in MSFS 2024. Switch only that bit
    // family and keep every other native 2024 flag as it is.
    int targetFlag; if(int.TryParse(Attr(t,"Flag"),out targetFlag)) {int fixedFlag=FlagFor(flag,targetFlag);if(fixedFlag!=targetFlag)t.SetAttributeValue("Flag",fixedFlag.ToString());}
+   // Count bindings the user already had in MSFS 2024 that this transfer replaces with different ones.
+   string before=string.Concat(t.Elements().Where(x=>x.Name=="Primary" || x.Name=="Secondary").Select(x=>x.ToString(SaveOptions.DisableFormatting)));
+   string after=string.Concat(a.Elements().Where(x=>x.Name=="Primary" || x.Name=="Secondary").Select(x=>x.ToString(SaveOptions.DisableFormatting)));
+   if(before.Length>0 && before!=after) {p.Replaced++;p.ReplacedActions.Add(name);}
    t.Elements("Primary").Remove();t.Elements("Secondary").Remove();t.Elements("Axis").Remove();
    foreach(var b in a.Elements().Where(x=>x.Name=="Primary" || x.Name=="Secondary" || x.Name=="Axis")) t.Add(new XElement(b));
    // Flag, ValueEvent and Delay describe the MSFS 2024 action format.  They are
@@ -115,7 +124,13 @@ public static class Engine {
   }
   foreach(var context in dest.Elements("Context")) {
    var bindings=context.Elements("Action").SelectMany(a=>a.Elements().Where(e=>e.Name=="Primary" || e.Name=="Secondary").Where(e=>e.Descendants("KEY").Any()).Select(b=>new {Action=a,Signature=string.Join("+",b.Descendants("KEY").Select(k=>k.Value.Trim()))}));
-   foreach(var group in bindings.GroupBy(b=>b.Signature).Where(g=>g.Select(x=>Attr(x.Action,"ActionName")).Distinct().Count()>1 && g.Any(x=>used.Contains(x.Action))))p.Warnings.Add("Проверьте общую кнопку/ось в "+Attr(context,"ContextName")+": "+string.Join(", ",group.Select(x=>Attr(x.Action,"ActionName")).Distinct()));
+   foreach(var group in bindings.GroupBy(b=>b.Signature).Where(g=>g.Select(x=>Attr(x.Action,"ActionName")).Distinct().Count()>1 && g.Any(x=>used.Contains(x.Action)))) {
+    p.Warnings.Add("Проверьте общую кнопку/ось в "+Attr(context,"ContextName")+": "+string.Join(", ",group.Select(x=>Attr(x.Action,"ActionName")).Distinct()));
+    var conflict=new Conflict{Context=Attr(context,"ContextName"),Keys=group.Key};
+    conflict.Actions.AddRange(group.Select(x=>Attr(x.Action,"ActionName")).Distinct());
+    conflict.Transferred.AddRange(group.Where(x=>used.Contains(x.Action)).Select(x=>Attr(x.Action,"ActionName")).Distinct());
+    p.Conflicts.Add(conflict);
+   }
   }
   return p;
  }
